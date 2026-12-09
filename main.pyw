@@ -43,13 +43,8 @@ except (ImportError, AttributeError):
 
 APP_NAME = "LogicBattery"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-SCRIPT_PATH = os.path.join(BASE_DIR, "main.pyw")
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
-SHORTCUT_PATH = os.path.join(
-    os.environ.get("APPDATA", ""),
-    r"Microsoft\Windows\Start Menu\Programs\Startup",
-    f"{APP_NAME}.lnk",
-)
+README_PATH = os.path.join(BASE_DIR, "README.md")
 
 DEFAULT_CONFIG = {
     # 按列表顺序轮询；2.4G 设备建议排在蓝牙前面
@@ -194,54 +189,6 @@ def battery_image(level: int | None, threshold: int, icon_style: str) -> Image.I
 
     bars = 0 if level is None else min(9, max(0, round(level / 10)))
     return _icon_art(bars, color, icon_style)
-
-
-def autostart_command() -> tuple[str, str]:
-    if getattr(sys, "frozen", False):
-        return sys.executable, ""
-    pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    exe = pythonw if os.path.exists(pythonw) else sys.executable
-    return exe, f'"{SCRIPT_PATH}"'
-
-
-def _ps_quote(value: str) -> str:
-    return value.replace("'", "''")
-
-
-def _run_powershell(script: str) -> bool:
-    try:
-        result = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            capture_output=True,
-            timeout=20,
-        )
-        return result.returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
-
-
-def create_autostart_shortcut() -> bool:
-    target, arguments = autostart_command()
-    script = (
-        "$ErrorActionPreference = 'Stop'\n"
-        "$shell = New-Object -ComObject WScript.Shell\n"
-        f"$shortcut = $shell.CreateShortcut('{_ps_quote(SHORTCUT_PATH)}')\n"
-        f"$shortcut.TargetPath = '{_ps_quote(target)}'\n"
-        f"$shortcut.Arguments = '{_ps_quote(arguments)}'\n"
-        f"$shortcut.WorkingDirectory = '{_ps_quote(BASE_DIR)}'\n"
-        f"$shortcut.Description = '{APP_NAME}'\n"
-        "$shortcut.Save()\n"
-    )
-    return _run_powershell(script) and os.path.exists(SHORTCUT_PATH)
-
-
-def remove_autostart_shortcut() -> bool:
-    try:
-        os.remove(SHORTCUT_PATH)
-        return True
-    except OSError:
-        return not os.path.exists(SHORTCUT_PATH)
 
 
 class Monitor:
@@ -405,11 +352,7 @@ class Monitor:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("电量低于", threshold_menu),
             pystray.MenuItem("图标样式", style_menu),
-            pystray.MenuItem(
-                "开机自启",
-                self._on_toggle_autostart,
-                checked=lambda item: os.path.exists(SHORTCUT_PATH),
-            ),
+            pystray.MenuItem("开机自启设置…", self._on_open_readme),
             pystray.MenuItem("重启程序", self._on_restart),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("退出", self._on_quit),
@@ -544,17 +487,11 @@ class Monitor:
         if self.icon is not None:
             self.icon.update_menu()
 
-    def _on_toggle_autostart(self, icon: pystray.Icon, item: pystray.MenuItem) -> None:
-        if os.path.exists(SHORTCUT_PATH):
-            ok = remove_autostart_shortcut()
-            message = "已取消开机自启"
-        else:
-            ok = create_autostart_shortcut()
-            message = "已设置开机自启"
-        if not ok:
-            message = "设置开机自启失败，请检查权限"
-        self._notify(message, APP_NAME)
-        icon.update_menu()
+    def _on_open_readme(self, icon: pystray.Icon, item: pystray.MenuItem) -> None:
+        try:
+            os.startfile(README_PATH)
+        except OSError:
+            self._notify("无法打开 README.md，请手动查看项目目录。", APP_NAME)
 
     def _on_restart(self, icon: pystray.Icon, item: pystray.MenuItem) -> None:
         try:
